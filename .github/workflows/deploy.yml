@@ -4,7 +4,7 @@ name: Publicar no GitHub Pages
 on:
   push:
     branches: [main]
-    paths-ignore: ['.github/**', 'meu-consumo-github.zip']
+    paths-ignore: ['.github/**', '**.zip']
   workflow_dispatch:
 
 permissions:
