@@ -12,7 +12,8 @@ import { buildPriceHistory } from '../lib/prices'
 import type { SavePayload } from '../lib/draft'
 import { callApi, isTransient, withRetry } from './api'
 import { loadSettings, saveSettings, type ApiSettings } from './settings'
-import { enqueue, flushOutbox, loadOutbox, type OutboxEntry } from './outbox'
+import { enqueue, flushOutbox, loadOutbox, removeFromOutbox, type OutboxEntry } from './outbox'
+import { ApiError } from './api'
 
 interface ServerData {
   receipts: Receipt[]
@@ -39,6 +40,8 @@ export interface AppData {
   refresh: () => Promise<void>
   /** Grava a nota. Retorna 'queued' se ficou na fila por falta de conexão. */
   saveReceipt: (p: SavePayload) => Promise<'saved' | 'queued'>
+  /** Exclui a nota da planilha (ou da fila, se ainda não foi enviada). */
+  deleteReceipt: (id: string) => Promise<void>
   syncPending: () => Promise<void>
 }
 
@@ -148,8 +151,36 @@ export function DataProvider({ children, today }: { children: ReactNode; today?:
     [refresh],
   )
 
+  const deleteReceipt = useCallback(
+    async (id: string) => {
+      const s = settingsRef.current
+      if (!s) throw new Error('Notas de demonstração não podem ser excluídas.')
+      const queued = loadOutbox().some((e) => e.payload.receipt.id === id)
+      if (queued) setPending(removeFromOutbox(id))
+      const onServer = server?.receipts.some((r) => r.id === id)
+      if (onServer || !queued) {
+        try {
+          await withRetry(() => callApi(s, 'deleteReceipt', { id }))
+        } catch (e) {
+          if (e instanceof ApiError && e.code === 'UNKNOWN_ACTION') {
+            throw new Error('O servidor está desatualizado: atualize o código do Apps Script e crie uma nova versão da implantação.')
+          }
+          throw e
+        }
+      }
+      setServer((cur) => {
+        if (!cur) return cur
+        const next = { ...cur, receipts: cur.receipts.filter((r) => r.id !== id) }
+        storeCache(next)
+        return next
+      })
+      void refresh()
+    },
+    [server, refresh],
+  )
+
   const value = useMemo<AppData>(() => {
-    const common = { settings, pending, setSettings, refresh, saveReceipt, syncPending, error }
+    const common = { settings, pending, setSettings, refresh, saveReceipt, deleteReceipt, syncPending, error }
     if (!settings) {
       const receipts = buildDemoReceipts(today)
       return {
@@ -171,7 +202,7 @@ export function DataProvider({ children, today }: { children: ReactNode; today?:
       isDemo: false,
       status,
     }
-  }, [settings, server, pending, status, error, today, setSettings, refresh, saveReceipt, syncPending])
+  }, [settings, server, pending, status, error, today, setSettings, refresh, saveReceipt, deleteReceipt, syncPending])
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>
 }

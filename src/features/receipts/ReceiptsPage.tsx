@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ChevronRight, CloudOff } from 'lucide-react'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card } from '../../components/ui/Card'
@@ -11,6 +11,7 @@ import { formatBRL } from '../../lib/money'
 export function ReceiptsPage() {
   const { receipts } = useAppData()
   const lookup = useLookups()
+  const deleted = (useLocation().state as { deleted?: boolean } | null)?.deleted
   const sorted = [...receipts].sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt))
   const groups = new Map<string, typeof sorted>()
   for (const r of sorted) {
@@ -21,6 +22,7 @@ export function ReceiptsPage() {
   return (
     <div>
       <PageHeader title="Notas" subtitle={`${receipts.length} notas registradas`} />
+      {deleted && <div role="status" className="mb-4 rounded-2xl bg-slate-100 p-3 text-sm text-slate-700">Nota excluída.</div>}
       {receipts.length === 0 && <EmptyState title="Nenhuma nota ainda" />}
       <div className="space-y-5">
         {[...groups.entries()].map(([k, list]) => (

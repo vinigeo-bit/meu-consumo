@@ -73,6 +73,7 @@ const ACTIONS_ = {
   getData: getData_,
   fetchNfce: fetchNfce_,
   saveReceipt: saveReceipt_,
+  deleteReceipt: deleteReceipt_,
 };
 
 function json_(obj) {
@@ -338,6 +339,51 @@ function saveReceipt_(p) {
       };
     }));
     return { id: r.id, created: !same };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------- Exclusão
+
+/**
+ * Apaga as linhas cuja coluna `col` tem o valor `value`.
+ * Remove de baixo para cima, em blocos contíguos, para não deslocar as linhas ainda não lidas.
+ */
+function deleteWhere_(key, col, value) {
+  const def = TABS[key];
+  const sheet = ensureTab_(key);
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const idx = def.cols.indexOf(col) + 1;
+  const values = sheet.getRange(2, idx, last - 1, 1).getValues();
+  let removed = 0;
+  let r = values.length - 1;
+  while (r >= 0) {
+    if (String(values[r][0]) !== value) { r--; continue; }
+    let start = r;
+    while (start - 1 >= 0 && String(values[start - 1][0]) === value) start--;
+    sheet.deleteRows(start + 2, r - start + 1);
+    removed += r - start + 1;
+    r = start - 1;
+  }
+  return removed;
+}
+
+/**
+ * Exclui uma nota: a linha em Compras, seus itens e seus registros de preço.
+ * Produtos e estabelecimentos são mantidos (podem estar em outras notas).
+ * payload: { id }
+ */
+function deleteReceipt_(p) {
+  assert_(typeof p.id === 'string' && p.id, 'Nota sem identificador.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const receipts = deleteWhere_('receipts', 'id', p.id);
+    const items = deleteWhere_('items', 'compra_id', p.id);
+    const prices = deleteWhere_('prices', 'compra_id', p.id);
+    return { id: p.id, deleted: receipts > 0, items: items, prices: prices };
   } finally {
     lock.releaseLock();
   }

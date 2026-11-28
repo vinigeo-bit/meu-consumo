@@ -33,6 +33,7 @@ export class FakeSheet {
   getLastRow() { return this.data.length }
   getRange(row: number, col: number, rows = 1, cols = 1) { return new FakeRange(this, row, col, rows, cols) }
   setFrozenRows() {}
+  deleteRows(start: number, count: number) { this.data.splice(start - 1, count) }
 }
 
 export function loadBackend(fetchHandler?: FetchHandler) {

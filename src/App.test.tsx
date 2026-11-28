@@ -4,6 +4,8 @@ import App from './App'
 import { DataProvider } from './services/DataContext'
 import { SVRS_FIXTURE_HTML, FIXTURE_KEY } from './lib/nfce/fixture'
 import { DEFAULT_CATEGORIES } from './data/categories'
+import { parseSvrsNfce } from './lib/nfce/parseSvrs'
+import { draftToSavePayload, nfceToDraft } from './lib/draft'
 
 function renderAt(path: string) {
   return render(
@@ -33,9 +35,11 @@ describe('modo demonstração', () => {
     renderAt(path)
     expect(screen.getByRole('navigation', { name: 'Navegação principal' })).toBeInTheDocument()
   })
-  it('detalhe da nota confere a soma', () => {
+  it('detalhe da nota confere a soma e mostra as categorias, sem botão de excluir', () => {
     renderAt('/notas/demo-r3')
     expect(screen.getByText('Soma conferida')).toBeInTheDocument()
+    expect(screen.getByText('Gastos por categoria')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Excluir nota/ })).not.toBeInTheDocument()
   })
 })
 
@@ -129,4 +133,67 @@ describe('com planilha conectada', () => {
     expect(await screen.findByText(/será enviada automaticamente/, {}, { timeout: 8000 })).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('meu-consumo:outbox')!)).toHaveLength(1)
   }, 10_000)
+})
+
+describe('detalhe de nota real', () => {
+  const catalog = { receipts: [], stores: [], products: [], categories: DEFAULT_CATEGORIES }
+  const saved = draftToSavePayload(nfceToDraft(parseSvrsNfce(SVRS_FIXTURE_HTML), catalog), catalog)
+  const calls: { action: string; payload: Record<string, unknown> }[] = []
+  let receipts: unknown[] = []
+
+  beforeEach(() => {
+    calls.length = 0
+    receipts = [{ ...saved.receipt, syncStatus: 'synced' }]
+    localStorage.setItem('meu-consumo:settings', JSON.stringify({ url: 'https://script.google.com/macros/s/x/exec', token: 'tok' }))
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: RequestInit) => {
+      const req = JSON.parse(init.body as string)
+      calls.push(req)
+      if (req.action === 'deleteReceipt') receipts = []
+      const data = req.action === 'getData'
+        ? { receipts, stores: [saved.store], products: saved.products, categories: DEFAULT_CATEGORIES }
+        : { id: req.payload.id, deleted: true }
+      return new Response(JSON.stringify({ ok: true, data }))
+    }))
+  })
+
+  it('mostra o percentual de cada categoria, com o desconto rateado', async () => {
+    renderAt(`/notas/${saved.receipt.id}`)
+    expect(await screen.findByText('Gastos por categoria')).toBeInTheDocument()
+    // Itens: mercearia 49,80 + laticínios 15,45 + limpeza 8,37 = 73,62; pago 70,00
+    expect(screen.getByText('68%')).toBeInTheDocument()
+    expect(screen.getByText('21%')).toBeInTheDocument()
+    expect(screen.getByText('11%')).toBeInTheDocument()
+    expect(screen.getByText(/desconto da nota foi distribuído/)).toBeInTheDocument()
+  })
+
+  it('exclui a nota após confirmação', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderAt(`/notas/${saved.receipt.id}`)
+    fireEvent.click(await screen.findByRole('button', { name: /Excluir nota/ }))
+    expect(await screen.findByText('Nota excluída.')).toBeInTheDocument()
+    expect(confirm).toHaveBeenCalled()
+    expect(calls.find((c) => c.action === 'deleteReceipt')!.payload).toEqual({ id: saved.receipt.id })
+    await waitFor(() => expect(screen.getByText('0 notas registradas')).toBeInTheDocument())
+    confirm.mockRestore()
+  })
+
+  it('não exclui se o usuário cancelar', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderAt(`/notas/${saved.receipt.id}`)
+    fireEvent.click(await screen.findByRole('button', { name: /Excluir nota/ }))
+    expect(calls.some((c) => c.action === 'deleteReceipt')).toBe(false)
+    confirm.mockRestore()
+  })
+
+  it('avisa quando o Apps Script ainda não foi atualizado', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: RequestInit) => {
+      const req = JSON.parse(init.body as string)
+      if (req.action === 'deleteReceipt') return new Response(JSON.stringify({ ok: false, error: { code: 'UNKNOWN_ACTION', message: 'Ação desconhecida.' } }))
+      return new Response(JSON.stringify({ ok: true, data: { receipts, stores: [saved.store], products: saved.products, categories: DEFAULT_CATEGORIES } }))
+    }))
+    renderAt(`/notas/${saved.receipt.id}`)
+    fireEvent.click(await screen.findByRole('button', { name: /Excluir nota/ }))
+    expect(await screen.findByText(/atualize o código do Apps Script/)).toBeInTheDocument()
+  })
 })

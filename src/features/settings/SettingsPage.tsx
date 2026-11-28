@@ -76,7 +76,7 @@ export function SettingsPage() {
           </Button>
         </form>
         {!data.isDemo && (
-          <Button variant="ghost" className="mt-2 w-full text-red-700" onClick={disconnect}><Unplug size={18} aria-hidden /> Desconectar</Button>
+          <Button variant="danger" className="mt-2 w-full" onClick={disconnect}><Unplug size={18} aria-hidden /> Desconectar</Button>
         )}
       </Card>
 

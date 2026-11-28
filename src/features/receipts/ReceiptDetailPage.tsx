@@ -1,23 +1,62 @@
-import { Link, useLocation, useParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, CheckCircle2, CloudOff, Loader2, Trash2 } from 'lucide-react'
 import { Card, CardTitle } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
+import { Button } from '../../components/ui/Button'
+import { CategoryDonut } from '../../components/charts/CategoryDonut'
 import { useAppData, useLookups } from '../../services/DataContext'
 import { formatDate } from '../../lib/date'
 import { formatBRL } from '../../lib/money'
 import { checkReceiptTotals } from '../../lib/receiptValidation'
+import { totalsByCategory } from '../../lib/analytics'
 
 const qtyFmt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 })
 
 export function ReceiptDetailPage() {
   const { id } = useParams()
-  const { receipts } = useAppData()
+  const data = useAppData()
   const lookup = useLookups()
-  const receipt = receipts.find((r) => r.id === id)
+  const navigate = useNavigate()
   const saved = (useLocation().state as { saved?: 'saved' | 'queued' } | null)?.saved
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const receipt = data.receipts.find((r) => r.id === id)
 
-  if (!receipt) return <p className="text-slate-500">Nota não encontrada.</p>
+  if (!receipt) {
+    return (
+      <div className="space-y-3">
+        <p className="text-slate-500">Nota não encontrada.</p>
+        <Link to="/notas" className="font-semibold text-brand-700">Voltar às notas</Link>
+      </div>
+    )
+  }
+
   const check = checkReceiptTotals(receipt.items, receipt.total, receipt.discount)
+  const storeName = lookup.store(receipt.storeId)?.name ?? 'Estabelecimento'
+  // Desconto da nota rateado entre os itens: a soma das categorias = valor pago.
+  const byCategory = totalsByCategory([receipt]).map((b) => {
+    const c = lookup.category(b.key)
+    return { name: c?.name ?? 'Sem categoria', value: b.total, color: c?.color ?? '#94a3b8' }
+  })
+
+  async function handleDelete() {
+    if (!receipt) return
+    const ok = window.confirm(
+      `Excluir a nota de ${storeName} de ${formatDate(receipt.purchasedAt)} (${formatBRL(receipt.total)})?\n\n` +
+        'Ela será apagada da planilha, com seus itens e preços. Esta ação não pode ser desfeita.',
+    )
+    if (!ok) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await data.deleteReceipt(receipt.id)
+      navigate('/notas', { replace: true, state: { deleted: true } })
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : String(e))
+      setDeleting(false)
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -30,8 +69,11 @@ export function ReceiptDetailPage() {
         </div>
       )}
       <header>
-        <h1 className="text-xl font-bold">{lookup.store(receipt.storeId)?.name}</h1>
-        <p className="text-sm text-slate-500">{formatDate(receipt.purchasedAt)}</p>
+        <h1 className="text-xl font-bold">{storeName}</h1>
+        <p className="flex items-center gap-2 text-sm text-slate-500">
+          {formatDate(receipt.purchasedAt)}
+          {receipt.syncStatus !== 'synced' && <Badge tone="info"><CloudOff size={12} aria-hidden /> aguardando envio</Badge>}
+        </p>
       </header>
 
       <Card className="flex items-center justify-between">
@@ -45,6 +87,14 @@ export function ReceiptDetailPage() {
           <Badge tone="danger"><AlertTriangle size={12} aria-hidden /> Divergência {formatBRL(check.difference)}</Badge>
         )}
       </Card>
+
+      {byCategory.length > 0 && (
+        <Card>
+          <CardTitle>Gastos por categoria</CardTitle>
+          <CategoryDonut data={byCategory} showValues />
+          {receipt.discount > 0 && <p className="mt-3 text-xs text-slate-400">O desconto da nota foi distribuído proporcionalmente entre as categorias.</p>}
+        </Card>
+      )}
 
       <Card className="p-0">
         <div className="px-4 pt-4"><CardTitle>Itens ({receipt.items.length})</CardTitle></div>
@@ -76,6 +126,15 @@ export function ReceiptDetailPage() {
           <div className="flex justify-between font-semibold"><dt>Total</dt><dd className="tabular">{formatBRL(receipt.total)}</dd></div>
         </dl>
       </Card>
+
+      {!data.isDemo && (
+        <div className="space-y-2 pt-2">
+          {deleteError && <p role="alert" className="text-sm text-red-700">{deleteError}</p>}
+          <Button variant="danger" className="w-full" onClick={handleDelete} disabled={deleting}>
+            {deleting ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <Trash2 size={18} aria-hidden />} Excluir nota
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

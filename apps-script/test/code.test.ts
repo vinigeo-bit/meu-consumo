@@ -65,6 +65,30 @@ describe('Code.gs', () => {
     expect(b.call('saveReceipt', { ...other, force: true }).ok).toBe(true)
   })
 
+  it('exclui a nota com seus itens e preços, sem afetar outras notas', () => {
+    const b = loadBackend()
+    b.setup()
+    const twoItems = receiptPayload()
+    twoItems.receipt = { ...twoItems.receipt, items: [twoItems.receipt.items[0]!, { ...twoItems.receipt.items[0]!, id: 'i-1b' }] }
+    twoItems.priceHistory = [twoItems.priceHistory[0]!, { ...twoItems.priceHistory[0]!, itemId: 'i-1b' }]
+    b.call('saveReceipt', twoItems)
+    const other = receiptPayload()
+    other.receipt = { ...other.receipt, id: 'r-2', accessKey: undefined as unknown as string, purchasedAt: '2026-11-10', items: [{ ...other.receipt.items[0]!, id: 'i-2' }] }
+    other.priceHistory = [{ ...other.priceHistory[0]!, itemId: 'i-2' }]
+    b.call('saveReceipt', other)
+
+    expect(b.call('deleteReceipt', { id: 'r-1' }).data).toEqual({ id: 'r-1', deleted: true, items: 2, prices: 2 })
+    const data = b.call('getData', {}).data
+    expect(data.receipts.map((r: { id: string }) => r.id)).toEqual(['r-2'])
+    expect(data.receipts[0].items).toHaveLength(1)
+    expect(data.products).toHaveLength(1) // produto mantido
+    expect(b.sheets.get('Histórico de preços')!.getLastRow()).toBe(2)
+    // a chave de acesso fica livre para registrar a nota de novo
+    expect(b.call('saveReceipt', receiptPayload()).ok).toBe(true)
+    // excluir de novo não quebra
+    expect(b.call('deleteReceipt', { id: 'inexistente' }).data.deleted).toBe(false)
+  })
+
   it('valida os dados recebidos', () => {
     const b = loadBackend()
     b.setup()
