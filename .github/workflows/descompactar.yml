@@ -1,0 +1,37 @@
+# Ao subir "meu-consumo-github.zip", extrai o conteúdo na raiz do
+# repositório, apaga o .zip e dispara a publicação.
+name: Descompactar código
+
+on:
+  push:
+    paths: ['meu-consumo-github.zip']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  descompactar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extrair o .zip na raiz do repositório
+        run: |
+          set -e
+          rm -rf /tmp/codigo && mkdir /tmp/codigo
+          unzip -q meu-consumo-github.zip -d /tmp/codigo
+          src=/tmp/codigo
+          if [ ! -f "$src/package.json" ] && [ -f "$src/meu-consumo/package.json" ]; then src="$src/meu-consumo"; fi
+          rm -rf "$src/.github"
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
+          cp -a "$src"/. ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extrai o código do Meu Consumo a partir do .zip" || echo "Nada mudou"
+          git push
+      - name: Iniciar a publicação
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --ref "${{ github.ref_name }}"
