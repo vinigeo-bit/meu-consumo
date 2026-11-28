@@ -1,10 +1,10 @@
-# Ao subir "meu-consumo-github.zip", extrai o conteúdo na raiz do
+# Ao subir um .zip (qualquer nome), extrai o conteúdo na raiz do
 # repositório, apaga o .zip e dispara a publicação.
 name: Descompactar código
 
 on:
   push:
-    paths: ['meu-consumo-github.zip']
+    paths: ['**.zip']
   workflow_dispatch:
 
 permissions:
@@ -20,7 +20,10 @@ jobs:
         run: |
           set -e
           rm -rf /tmp/codigo && mkdir /tmp/codigo
-          unzip -q meu-consumo-github.zip -d /tmp/codigo
+          zip="$(git ls-files -- '*.zip' | head -n 1)"
+          if [ -z "$zip" ]; then echo "Nenhum .zip encontrado no repositório."; exit 1; fi
+          echo "Extraindo: $zip"
+          unzip -q "$zip" -d /tmp/codigo
           src=/tmp/codigo
           if [ ! -f "$src/package.json" ] && [ -f "$src/meu-consumo/package.json" ]; then src="$src/meu-consumo"; fi
           rm -rf "$src/.github"
